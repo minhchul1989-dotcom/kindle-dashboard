@@ -1,0 +1,68 @@
+name: Ve dashboard Kindle
+
+# Gio cron tinh theo UTC. Viet Nam = UTC + 7.
+#   8h-24h VN  = 01:00-16:59 UTC -> 15 phut/lan
+#   0h va 4h VN = 17:00, 21:00 UTC -> ban dem 4 tieng/lan
+# Luu y: GitHub co the chay tre 5-20 phut khi may chu dong.
+on:
+  schedule:
+    - cron: "*/15 1-16 * * *"
+    - cron: "0 17,21 * * *"
+  workflow_dispatch: {}        # nut "Run workflow" de chay tay
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write               # de tu giu lich chay khong bi GitHub tat sau 60 ngay
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cai Pillow
+        run: pip install pillow
+
+      - name: Ve anh tu du lieu Apps Script
+        env:
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
+        run: python render.py
+
+      - name: Dat anh vao duong dan bi mat
+        env:
+          PAGES_SECRET: ${{ secrets.PAGES_SECRET }}
+        run: |
+          test -n "$PAGES_SECRET" || { echo "Thieu secret PAGES_SECRET"; exit 1; }
+          mkdir -p "site/$PAGES_SECRET"
+          cp out/dashboard.png "site/$PAGES_SECRET/dashboard.png"
+          date -u +%Y-%m-%dT%H:%M:%SZ > "site/$PAGES_SECRET/updated.txt"
+          touch site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Giu lich chay luon bat
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable dashboard.yml --repo "$GITHUB_REPOSITORY"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4
